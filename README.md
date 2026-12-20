@@ -306,3 +306,14 @@ pytest tests/security/test_leakage.py -v
 ruff check src/ tests/
 mypy src/
 ```
+
+---
+
+## 11. Documentation Index
+
+- [Architecture & Sequence Flows](docs/architecture.md)
+- [Authentication & Credential Architecture](docs/authentication-and-credentials.md)
+- [Security Model & Threat Mitigation](docs/security.md)
+- [Operations & Runbook](docs/operations.md)
+- [Developer & Operator Onboarding](docs/onboarding.md)
+- [Disaster Recovery & Rollback](docs/disaster-recovery.md)

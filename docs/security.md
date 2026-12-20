@@ -15,3 +15,5 @@
 4. **Append-Only Metadata Audit**:
    - Every operation records operator identity, timestamps, secret name, provider, updated key names, previous/new version IDs, target clusters, and outcome.
    - **Never** stores values or payload hashes.
+
+For a detailed breakdown of SDK credential resolution and the local Web UI session model, see [Authentication & Credential Architecture](authentication-and-credentials.md).
