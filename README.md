@@ -146,10 +146,17 @@ The platform integrates directly with active CLI credentials:
 git clone <repository-url>
 cd secret-management
 
-# 2. Install in editable mode with development dependencies
-pip install -e ".[dev]"
+# 2. Create virtual environment
+python3 -m venv .venv
 
-# 3. Verify CLI installation
+# 3. Upgrade pip and install in editable mode with dev dependencies
+.venv/bin/pip install --upgrade pip
+.venv/bin/pip install -e ".[dev]"
+
+# 4. Activate virtual environment
+source .venv/bin/activate
+
+# 5. Verify CLI installation
 sre-secret --help
 ```
 
@@ -309,7 +316,7 @@ mypy src/
 
 ---
 
-## 11. Documentation Index
+## 11. Documentation Index & Utilities
 
 - [Architecture & Sequence Flows](docs/architecture.md)
 - [Authentication & Credential Architecture](docs/authentication-and-credentials.md)
@@ -317,3 +324,4 @@ mypy src/
 - [Operations & Runbook](docs/operations.md)
 - [Developer & Operator Onboarding](docs/onboarding.md)
 - [Disaster Recovery & Rollback](docs/disaster-recovery.md)
+- [AWS IAM Role Session Revocation Automation](scripts/iam_role_revocation/README.md)
