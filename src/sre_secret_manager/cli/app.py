@@ -113,7 +113,10 @@ def list_cmd(
     region: str | None = typer.Option(None, "--region", help="AWS Region (default: us-east-1)"),
     prefix: str | None = typer.Option(None, "--prefix", help="Filter secrets by prefix or name"),
     contains_key: str | None = typer.Option(
-        None, "--contains-key", "-k", help="Find all secrets containing this specific JSON key name"
+        None,
+        "--contains-key",
+        "-k",
+        help="Find all secrets containing this JSON key name (comma-separate multiple keys to match any)",
     ),
     contains_value: str | None = typer.Option(
         None, "--contains-value", help="Find all secrets containing this specific JSON value"

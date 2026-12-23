@@ -176,12 +176,12 @@ def api_list_secrets(
 @app.get("/api/secrets/search-by-key", response_model=list[str])
 def api_search_secrets_by_key(
     provider: str = Query(..., description="aws or azure"),
-    key_name: str = Query(..., description="Key name to find across all secrets"),
+    key_name: str = Query(..., description="Key name(s) to find across all secrets (comma-separated for multiple)"),
     region: str | None = Query(None, description="AWS region"),
     vault_url: str | None = Query(None, description="Azure Key Vault URL"),
     prefix: str | None = Query(None, description="Optional secret prefix"),
 ) -> list[str]:
-    """Find all secrets containing a specific JSON key name."""
+    """Find all secrets containing any of the given JSON key names."""
     try:
         prov = get_provider(provider_type=provider, vault_url=vault_url, region_name=region)
         return prov.search_secrets_by_key(key_name=key_name, prefix=prefix)
@@ -889,7 +889,7 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
 
         <label for="keySearchInput">Find Secrets by Key Name</label>
         <div style="display: flex; gap: 6px; margin-bottom: 10px;">
-          <input type="text" id="keySearchInput" placeholder="🔑 Key name (e.g. B2BADMIN_PASSWORD)" style="margin-bottom: 0;" onkeydown="if(event.key==='Enter') searchSecretsByKey()" />
+          <input type="text" id="keySearchInput" placeholder="🔑 Key name(s), comma-separated (e.g. DB_HOST, DB_PORT)" style="margin-bottom: 0;" onkeydown="if(event.key==='Enter') searchSecretsByKey()" />
           <button class="btn btn-secondary btn-sm" type="button" onclick="searchSecretsByKey()" style="white-space: nowrap;">Find Key</button>
         </div>
 
@@ -1481,7 +1481,8 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
       if (filter && filter.term) {
         const term = filter.term.toLowerCase();
         if (filter.type === "key") {
-          keysToRender = allKeys.filter(k => k.toLowerCase().includes(term));
+          const terms = term.split(",").map(t => t.trim()).filter(Boolean);
+          keysToRender = allKeys.filter(k => terms.some(t => k.toLowerCase().includes(t)));
         } else if (filter.type === "value") {
           keysToRender = allKeys.filter(k => {
             const v = existingValues[k];

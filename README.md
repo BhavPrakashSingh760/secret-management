@@ -207,7 +207,7 @@ sre-secret ui
 4. **Discover & Search Secrets:**
    - Click **Discover Secrets** to list all accessible cloud secrets.
    - Filter secret names using the **Filter by Secret Name** input.
-   - Find secrets containing a specific JSON key using **Find Secrets by Key Name**.
+   - Find secrets containing a specific JSON key using **Find Secrets by Key Name**. Enter several keys separated by commas (e.g. `DB_HOST, DB_PORT`) to find secrets containing any of them.
    - Find secrets containing a specific JSON value using **Find Secrets by Value**.
 5. **Partial Key Update:**
    - Select a secret from the list to populate its keys. If a key or value search was performed, the portal automatically filters and displays only the matching key-value pairs for quick and targeted updates (with a **Show All** button available to view all keys).
@@ -233,6 +233,9 @@ sre-secret list --provider azure --vault-url https://kv-wmio-preprod-01.vault.az
 
 # Find secrets containing a specific JSON key name
 sre-secret list --provider aws --region us-west-2 --contains-key B2BADMIN_PASSWORD
+
+# Search for multiple keys at once (comma-separated; matches secrets containing ANY of the keys)
+sre-secret list --provider aws --region us-west-2 --contains-key "DB_HOST,DB_PORT,B2BADMIN_PASSWORD"
 
 # Find secrets containing a specific JSON value
 sre-secret list --provider aws --region us-west-2 --contains-value "redis-prod.internal"
@@ -290,7 +293,7 @@ sre-secret rollback \
 | Command | Primary Options | Description |
 | :--- | :--- | :--- |
 | `ui` | `--host`, `--port`, `--no-browser` | Launch local Web UI Portal using active terminal credentials. |
-| `list` | `-p`, `-r`, `-u`, `--prefix`, `-k / --contains-key`, `--contains-value`, `-n`, `--json` | Discover and list secrets in cloud provider, optionally filtering by key name or value. |
+| `list` | `-p`, `-r`, `-u`, `--prefix`, `-k / --contains-key`, `--contains-value`, `-n`, `--json` | Discover and list secrets in cloud provider, optionally filtering by key name(s) (comma-separated for multiple) or value. |
 | `status` | `-p`, `-s`, `-r`, `-u`, `--json` | Inspect secret metadata, version history, and tags. |
 | `preview` | `-p`, `-s`, `-r`, `-u`, `--stdin`, `--env`, `--json` | Compute dry-run preview of updated vs preserved keys. |
 | `update` | `-p`, `-s`, `-r`, `-u`, `--stdin`, `--env`, `-m`, `--dry-run`, `--skip-restart`, `-y` | Interactively or automatically perform safe shallow merge update. |

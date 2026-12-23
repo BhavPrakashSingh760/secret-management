@@ -75,18 +75,23 @@ class BaseSecretProvider(ABC):
         max_results: int = 100,
         max_workers: int = 15,
     ) -> list[str]:
-        """Find all secret IDs that contain the specified JSON key name concurrently."""
+        """Find all secret IDs that contain any of the specified JSON key names concurrently.
+
+        ``key_name`` may hold several comma-separated key names (e.g. ``"DB_HOST, DB_PORT"``).
+        """
+        target_keys = {k.strip().lower() for k in key_name.split(",") if k.strip()}
+        if not target_keys:
+            return []
+
         all_meta = self.list_secrets(prefix=prefix, max_results=max_results)
         if not all_meta:
             return []
 
-        target_k = key_name.strip().lower()
-
         def _check_secret(secret_id: str) -> str | None:
             try:
                 payload, _ = self.get_secret(secret_id)
-                keys = [k.lower() for k in payload.keys()]
-                if target_k in keys:
+                keys = {k.lower() for k in payload.keys()}
+                if target_keys & keys:
                     return secret_id
             except Exception:
                 pass

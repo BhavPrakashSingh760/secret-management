@@ -1,0 +1,128 @@
+Adding Gitolite Adming key
+Jayeshchampalal-Sahu-IBM edited this page on Sep 24 · 1 revision
+Adding an Additional SSH Key for Gitolite Admin
+Gitolite supports multiple SSH keys per user through a simple filename convention. This guide walks through adding a new admin key without revoking the existing one.
+
+How Gitolite Key Naming Works
+Gitolite maps public key filenames to usernames using the following convention:
+
+keydir/<username>.pub
+keydir/<username>@<identifier>.pub
+Both gitadmin.pub and gitadmin@anything.pub are treated as keys for the same user gitadmin. The @identifier suffix is just a label — use anything meaningful such as @laptop, @azure, or @jcsahu.
+
+Step 1 — Clone the Gitolite Admin Repository
+You need the existing admin private key to clone the gitolite-admin repo.
+
+# Copy the current gitolite admin private key to your working directory
+ls
+# admin.key
+
+# Set correct permissions on the private key
+chmod 600 admin.key
+
+# Start the SSH agent
+eval $(ssh-agent -s)
+
+# Add the admin key to the SSH agent
+ssh-add admin.key
+
+# Clone the gitolite-admin repository
+git clone git@<gitolite-host>:gitolite-admin
+# Example:
+git clone git@10.10.0.15:gitolite-admin
+Step 2 — Generate the New Admin Key
+ssh-keygen -t rsa -b 4096 -f ./gitadmin@jcsahu -C "jcsahu@ibm.com"
+This produces two files:
+
+File	Description
+gitadmin@jcsahu	Private key — keep this secure
+gitadmin@jcsahu.pub	Public key — this goes into gitolite
+Step 3 — Store the Private Key in a Secure Vault
+Before proceeding, back up the newly generated private key (gitadmin@jcsahu) to a secure secrets vault or key management system.
+
+⚠️ Once this step is skipped, access may be lost if the key file is deleted.
+
+Step 4 — Add the Public Key to the Gitolite Admin Repo
+Copy the new public key into the keydir/ directory of the cloned gitolite-admin repo:
+
+cp gitadmin@jcsahu.pub gitolite-admin/keydir/
+Ensure the new key has the same permissions as the existing gitadmin.pub:
+
+# Check existing permissions
+ls -la gitolite-admin/keydir/gitadmin.pub
+
+# Match permissions on the new key (typically 775 or 644)
+# chmod 775 gitolite-admin/keydir/gitadmin@jcsahu.pub
+Commit and push the changes — gitolite applies them automatically on push:
+
+cd gitolite-admin/
+
+git add keydir/gitadmin@jcsahu.pub
+git commit -m "Add new gitolite admin key for jcsahu"
+git push origin master
+Step 5 — Update Integration Live with the New Key
+Update the Integration Live (or relevant system/property) configuration to reference the new gitolite admin key (gitadmin@jcsahu.pub) where required.
+
+perform rolling restart of CTP pods
+
+Step 6 — Verify the New Key Works
+Test SSH access using the new private key:
+
+ssh -i ./gitadmin@jcsahu git@<gitolite-host> info
+Expected output:
+
+hello gitadmin, this is git@<gitolite-host> running gitolite3 ...
+✅ If you see hello gitadmin — the new key is active and working.
+
+Step 7 — Update the Git User Key on the Gitolite VM
+This step updates the OS-level git user key on the Gitolite VM itself — separate from the gitolite admin key managed via the repo.
+
+7.1 — Generate the New Git User Key
+ssh-keygen -t rsa -b 4096 -f ./gituser@jcsahu -C "jcsahu@ibm.com"
+This produces two files:
+
+File	Description
+gituser@jcsahu	Private key — store securely in vault
+gituser@jcsahu.pub	Public key — used in the steps below
+7.2 — Register the Public Key in authorized_keys
+Log in to the Gitolite VM and append the new public key to the git user's authorized_keys file:
+
+# Login to the Gitolite VM
+ssh azureuser@<gitolite-host>
+
+# Append the new public key at the beginning of authorized_keys
+vi /opt/git/.ssh/authorized_keys
+# Add the contents of gituser@jcsahu.pub at the top of this file
+⚠️ Be careful editing authorized_keys — an incorrect entry can lock you out of the git user account.
+
+7.3 — Backup and Replace the Git User Key Files
+Take a backup of the existing key files before replacing them:
+
+# Navigate to the git user's SSH directory
+cd /opt/git/.ssh/
+
+# Backup existing key files
+cp git git.bak
+cp git.pub git.pub.bak
+
+# Replace with new key content
+# Update 'git' (private key) with contents of gituser@jcsahu
+# Update 'git.pub' (public key) with contents of gituser@jcsahu.pub
+cat /path/to/gituser@jcsahu > git
+cat /path/to/gituser@jcsahu.pub > git.pub
+
+# Verify correct permissions
+7.3.1 Update iLive Property
+Update CTP ilive property for git user key
+
+Key Name : Git User Private Key Key Value: git user key
+
+7.4 — Verify the Updated Key
+Test that the new git user key works correctly:
+
+ssh -i /opt/git/.ssh/git git@localhost info
+Expected output:
+
+hello gitadmin, this is git@<gitolite-host> running gitolite3 ...
+✅ If successful — the git user key has been updated correctly.
+
