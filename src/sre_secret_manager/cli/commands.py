@@ -202,18 +202,43 @@ def list_secrets_cli(
     region: str | None = None,
     prefix: str | None = None,
     contains_key: str | None = None,
+    contains_value: str | None = None,
     max_results: int = 100,
     output_json: bool = False,
 ) -> None:
-    """List secrets in cloud provider, optionally filtering by key name."""
+    """List secrets in cloud provider, optionally filtering by key name or value."""
     try:
         provider = get_provider(
             provider_type=provider_name,
             vault_url=vault_url,
             region_name=region,
         )
-        if contains_key:
-            matching_ids = provider.search_secrets_by_key(key_name=contains_key, prefix=prefix, max_results=max_results)
+        if contains_key and contains_value:
+            key_matches = set(
+                provider.search_secrets_by_key(key_name=contains_key, prefix=prefix, max_results=max_results)
+            )
+            val_matches = set(
+                provider.search_secrets_by_value(value=contains_value, prefix=prefix, max_results=max_results)
+            )
+            matching_ids = list(key_matches & val_matches)
+            if matching_ids:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(10, len(matching_ids))) as executor:
+                    secrets = list(executor.map(provider.get_metadata, matching_ids))
+            else:
+                secrets = []
+        elif contains_key:
+            matching_ids = provider.search_secrets_by_key(
+                key_name=contains_key, prefix=prefix, max_results=max_results
+            )
+            if matching_ids:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(10, len(matching_ids))) as executor:
+                    secrets = list(executor.map(provider.get_metadata, matching_ids))
+            else:
+                secrets = []
+        elif contains_value:
+            matching_ids = provider.search_secrets_by_value(
+                value=contains_value, prefix=prefix, max_results=max_results
+            )
             if matching_ids:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=min(10, len(matching_ids))) as executor:
                     secrets = list(executor.map(provider.get_metadata, matching_ids))

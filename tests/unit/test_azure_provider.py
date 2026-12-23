@@ -230,6 +230,42 @@ def test_azure_search_secrets_by_key() -> None:
     assert matches == ["secret-b"]
 
 
+def test_azure_search_secrets_by_value() -> None:
+    mock_item1 = MagicMock()
+    mock_item1.name = "secret-a"
+    mock_item1.version = "v1"
+    mock_item1.updated_on = datetime(2026, 1, 1, tzinfo=UTC)
+    mock_item1.created_on = datetime(2026, 1, 1, tzinfo=UTC)
+    mock_item1.tags = {}
+    mock_item1.content_type = "application/json"
+
+    mock_item2 = MagicMock()
+    mock_item2.name = "secret-b"
+    mock_item2.version = "v2"
+    mock_item2.updated_on = datetime(2026, 1, 1, tzinfo=UTC)
+    mock_item2.created_on = datetime(2026, 1, 1, tzinfo=UTC)
+    mock_item2.tags = {}
+    mock_item2.content_type = "application/json"
+
+    mock_client = MagicMock()
+    mock_client.list_properties_of_secrets.return_value = [mock_item1, mock_item2]
+
+    def _mock_get_secret(name: str, **kwargs: object) -> MagicMock:
+        if name == "secret-a":
+            return _make_mock_keyvault_secret(name="secret-a", value='{"db_user": "root"}')
+        return _make_mock_keyvault_secret(name="secret-b", value='{"app_token": "secret"}')
+
+    mock_client.get_secret.side_effect = _mock_get_secret
+
+    provider = AzureKeyVaultProvider(
+        vault_url="https://test-kv.vault.azure.net",
+        client=mock_client,
+    )
+    matches = provider.search_secrets_by_value("root")
+
+    assert matches == ["secret-a"]
+
+
 def test_azure_list_secret_versions_sorted_recent_to_old() -> None:
     mock_v_old = MagicMock()
     mock_v_old.version = "az-v1-old"

@@ -10,7 +10,7 @@ The platform operates across three integrated phases:
 
 ```
 [ Phase 1: Automation Engine ]  ──>  [ Phase 2: ESO Synchronization ]  ──>  [ Phase 3: Reloader Workload Restart ]
-- Cloud Discovery & Input            - Patch force-sync on ExternalSecret    - Reloader detects SHA256 digest change
+- Cloud Discovery & Key/Value Search - Patch force-sync on ExternalSecret    - Reloader detects SHA256 digest change
 - Safe Shallow JSON Merge            - ESO polls Cloud Provider              - Rolling restart of Deployment/StatefulSet
 - Dry-Run Diff Preview               - Reconciles native K8s Secret          - Readiness check & rollout verification
 - Versioned Cloud Write

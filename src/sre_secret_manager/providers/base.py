@@ -97,3 +97,40 @@ class BaseSecretProvider(ABC):
             results = executor.map(_check_secret, [m.secret_id for m in all_meta])
 
         return [sid for sid in results if sid is not None]
+
+    def search_secrets_by_value(
+        self,
+        value: str,
+        prefix: str | None = None,
+        max_results: int = 100,
+        max_workers: int = 15,
+    ) -> list[str]:
+        """Find all secret IDs that contain the specified JSON value concurrently."""
+        all_meta = self.list_secrets(prefix=prefix, max_results=max_results)
+        if not all_meta:
+            return []
+
+        target_v = value.strip().lower()
+
+        def _val_matches(val: object) -> bool:
+            if isinstance(val, dict):
+                return any(_val_matches(nested) for nested in val.values())
+            if isinstance(val, (list, tuple, set)):
+                return any(_val_matches(item) for item in val)
+            return str(val).strip().lower() == target_v
+
+        def _check_secret(secret_id: str) -> str | None:
+            try:
+                payload, _ = self.get_secret(secret_id)
+                raw_data = payload.get_raw_data_unmasked_for_cloud_write()
+                if any(_val_matches(v) for v in raw_data.values()):
+                    return secret_id
+            except Exception:
+                pass
+            return None
+
+        workers = min(max_workers, len(all_meta))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+            results = executor.map(_check_secret, [m.secret_id for m in all_meta])
+
+        return [sid for sid in results if sid is not None]

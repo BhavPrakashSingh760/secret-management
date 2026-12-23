@@ -5,6 +5,7 @@
 1. **Zero Secret Leakage in Logs & Traces**:
    - Secret payloads are encapsulated in `SafeSecretPayload`. `__repr__` and `__str__` only emit key names and counts.
    - All logging filters and exception handlers scrub potential sensitive strings.
+   - Key and value search operations inspect JSON payloads strictly in memory and return matched secret IDs without logging or persisting secret values.
 2. **Safe Input Transport**:
    - Interactive CLI uses `typer.prompt(..., hide_input=True)`.
    - Automation uses piped JSON via standard input (`--stdin`).

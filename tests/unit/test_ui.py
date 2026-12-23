@@ -47,6 +47,19 @@ def test_ui_search_secrets_by_key_endpoint(mock_get_provider: MagicMock) -> None
 
 
 @patch("sre_secret_manager.ui.api.get_provider")
+def test_ui_search_secrets_by_value_endpoint(mock_get_provider: MagicMock) -> None:
+    mock_prov = MagicMock()
+    mock_prov.search_secrets_by_value.return_value = ["test/secret-2"]
+    mock_get_provider.return_value = mock_prov
+
+    resp = client.get("/api/secrets/search-by-value?provider=aws&value=my_secret_val&region=us-west-2")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data) == 1
+    assert data[0] == "test/secret-2"
+
+
+@patch("sre_secret_manager.ui.api.get_provider")
 def test_ui_inspect_secret_endpoint(mock_get_provider: MagicMock) -> None:
     mock_prov = MagicMock()
     mock_prov.provider_type = CloudProvider.AWS

@@ -115,16 +115,20 @@ def list_cmd(
     contains_key: str | None = typer.Option(
         None, "--contains-key", "-k", help="Find all secrets containing this specific JSON key name"
     ),
+    contains_value: str | None = typer.Option(
+        None, "--contains-value", help="Find all secrets containing this specific JSON value"
+    ),
     max_results: int = typer.Option(50, "--max-results", "-n", help="Maximum number of secrets to list"),
     output_json: bool = typer.Option(False, "--json", help="Output list as JSON"),
 ) -> None:
-    """List secrets available in the cloud provider, optionally filtering by key name."""
+    """List secrets available in the cloud provider, optionally filtering by key name or value."""
     list_secrets_cli(
         provider_name=provider,
         vault_url=vault_url,
         region=region,
         prefix=prefix,
         contains_key=contains_key,
+        contains_value=contains_value,
         max_results=max_results,
         output_json=output_json,
     )

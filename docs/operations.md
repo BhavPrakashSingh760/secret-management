@@ -9,6 +9,15 @@ sre-secret list --provider aws --region us-west-2
 
 # List secrets in Azure Key Vault
 sre-secret list --provider azure --vault-url https://kv-wmio-preprod-01.vault.azure.net
+
+# Find secrets containing a specific JSON key name
+sre-secret list --provider aws --region us-west-2 --contains-key B2BADMIN_PASSWORD
+
+# Find secrets containing a specific JSON value
+sre-secret list --provider aws --region us-west-2 --contains-value "redis-prod.internal"
+
+# Combined search by both key name and value
+sre-secret list --provider azure --vault-url https://kv-wmio-preprod-01.vault.azure.net --contains-key DB_HOST --contains-value "postgres-cluster.internal"
 ```
 
 ### 2. Inspecting Secret Metadata

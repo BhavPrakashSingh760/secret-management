@@ -192,6 +192,25 @@ def api_search_secrets_by_key(
         raise HTTPException(status_code=500, detail=f"Search failed: {e}") from e
 
 
+@app.get("/api/secrets/search-by-value", response_model=list[str])
+def api_search_secrets_by_value(
+    provider: str = Query(..., description="aws or azure"),
+    value: str = Query(..., description="Value to find across all secrets"),
+    region: str | None = Query(None, description="AWS region"),
+    vault_url: str | None = Query(None, description="Azure Key Vault URL"),
+    prefix: str | None = Query(None, description="Optional secret prefix"),
+) -> list[str]:
+    """Find all secrets containing a specific JSON value."""
+    try:
+        prov = get_provider(provider_type=provider, vault_url=vault_url, region_name=region)
+        return prov.search_secrets_by_value(value=value, prefix=prefix)
+    except SRESecretError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        logger.error("Failed to search secrets by value: %s", e)
+        raise HTTPException(status_code=500, detail=f"Search failed: {e}") from e
+
+
 @app.get("/api/secret/inspect", response_model=KeyInspectionResponse)
 def api_inspect_secret_keys(
     provider: str = Query(...),
@@ -869,9 +888,15 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
         <input type="text" id="secretFilterInput" placeholder="🔍 Filter secret names..." oninput="filterSecretsList()" style="margin-bottom: 10px;" />
 
         <label for="keySearchInput">Find Secrets by Key Name</label>
-        <div style="display: flex; gap: 6px; margin-bottom: 14px;">
+        <div style="display: flex; gap: 6px; margin-bottom: 10px;">
           <input type="text" id="keySearchInput" placeholder="🔑 Key name (e.g. B2BADMIN_PASSWORD)" style="margin-bottom: 0;" onkeydown="if(event.key==='Enter') searchSecretsByKey()" />
           <button class="btn btn-secondary btn-sm" type="button" onclick="searchSecretsByKey()" style="white-space: nowrap;">Find Key</button>
+        </div>
+
+        <label for="valueSearchInput">Find Secrets by Value</label>
+        <div style="display: flex; gap: 6px; margin-bottom: 14px;">
+          <input type="text" id="valueSearchInput" placeholder="💬 Value (e.g. redis-prod.internal)" style="margin-bottom: 0;" onkeydown="if(event.key==='Enter') searchSecretsByValue()" />
+          <button class="btn btn-secondary btn-sm" type="button" onclick="searchSecretsByValue()" style="white-space: nowrap;">Find Value</button>
         </div>
 
         <label>Available Secrets (<span id="secretCount">0</span>)</label>
@@ -960,6 +985,8 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
     let discoveredResourceGroups = [];
     let discoveredKeyVaults = [];
     let isAzureValidated = false;
+    let activeSearchFilter = null;
+    let currentInspectedData = null;
 
     function getAwsRegion() {
       const sel = document.getElementById("awsRegion");
@@ -1223,6 +1250,7 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
         const secrets = await resp.json();
         
         allDiscoveredSecrets = secrets;
+        activeSearchFilter = null;
         document.getElementById("secretFilterInput").value = "";
         renderSecretsList(allDiscoveredSecrets);
       } catch (err) {
@@ -1274,6 +1302,8 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
         return;
       }
 
+      activeSearchFilter = { type: "key", term: keyName };
+
       const listEl = document.getElementById("secretsList");
       listEl.innerHTML = `<div style="color:var(--muted);text-align:center;padding:10px;">Scanning cloud secrets for key "${escapeAttr(keyName)}"...</div>`;
 
@@ -1286,7 +1316,7 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
         if (!resp.ok) throw new Error(await resp.text());
         const matchingIds = await resp.json();
 
-        document.getElementById("secretCount").innerText = `${matchingIds.length} containing "${keyName}"`;
+        document.getElementById("secretCount").innerText = `${matchingIds.length} containing key "${keyName}"`;
 
         if (matchingIds.length === 0) {
           listEl.innerHTML = `<div style="color:var(--warning);text-align:center;padding:10px;">No secrets found containing key "${escapeAttr(keyName)}".</div>`;
@@ -1299,6 +1329,53 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
           const item = document.createElement("div");
           item.className = "secret-item" + (id === selectedId ? " active" : "");
           item.innerHTML = `<div style="font-weight:600;color:var(--heading);">${escapeAttr(id)}</div><div style="font-size:11px;color:var(--accent);margin-top:2px;">contains key: ${escapeAttr(keyName)}</div>`;
+          item.onclick = () => selectSecret(id);
+          listEl.appendChild(item);
+        });
+      } catch (err) {
+        listEl.innerHTML = `<div style="color:var(--danger);font-size:12px;padding:8px;">Search error: ${err.message}</div>`;
+      }
+    }
+
+    async function searchSecretsByValue() {
+      if (activeProvider === "azure" && !isAzureValidated) {
+        alert("Please select a Resource Group and Key Vault, and ensure permission validation succeeds before searching secrets.");
+        return;
+      }
+
+      const valueText = document.getElementById("valueSearchInput").value.trim();
+      if (!valueText) {
+        alert("Please enter a value to search.");
+        return;
+      }
+
+      activeSearchFilter = { type: "value", term: valueText };
+
+      const listEl = document.getElementById("secretsList");
+      listEl.innerHTML = `<div style="color:var(--muted);text-align:center;padding:10px;">Scanning cloud secrets for value...</div>`;
+
+      const region = getAwsRegion();
+      const vaultUrl = document.getElementById("azureVault").value;
+      const url = `/api/secrets/search-by-value?provider=${activeProvider}&value=${encodeURIComponent(valueText)}&region=${encodeURIComponent(region)}&vault_url=${encodeURIComponent(vaultUrl)}&_ts=${Date.now()}`;
+
+      try {
+        const resp = await fetch(url, { cache: "no-store" });
+        if (!resp.ok) throw new Error(await resp.text());
+        const matchingIds = await resp.json();
+
+        document.getElementById("secretCount").innerText = `${matchingIds.length} containing matching value`;
+
+        if (matchingIds.length === 0) {
+          listEl.innerHTML = `<div style="color:var(--warning);text-align:center;padding:10px;">No secrets found containing matching value.</div>`;
+          return;
+        }
+
+        listEl.innerHTML = "";
+        const selectedId = document.getElementById("selectedSecret").value.trim();
+        matchingIds.forEach(id => {
+          const item = document.createElement("div");
+          item.className = "secret-item" + (id === selectedId ? " active" : "");
+          item.innerHTML = `<div style="font-weight:600;color:var(--heading);">${escapeAttr(id)}</div><div style="font-size:11px;color:var(--accent);margin-top:2px;">contains matching value</div>`;
           item.onclick = () => selectSecret(id);
           listEl.appendChild(item);
         });
@@ -1385,6 +1462,70 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
       }
     }
 
+    function renderInspectedKeys(filter) {
+      const container = document.getElementById("keysContainer");
+      container.innerHTML = "";
+      if (!currentInspectedData) return;
+
+      const allKeys = currentInspectedData.existing_keys || [];
+      const existingValues = currentInspectedData.values || {};
+
+      if (allKeys.length === 0) {
+        container.innerHTML = '<div style="font-size:13px;color:var(--warning);padding:8px;">Secret is empty or new. Click "+ Add Key" to define initial keys.</div>';
+        return;
+      }
+
+      let keysToRender = allKeys;
+      let filterBanner = "";
+
+      if (filter && filter.term) {
+        const term = filter.term.toLowerCase();
+        if (filter.type === "key") {
+          keysToRender = allKeys.filter(k => k.toLowerCase().includes(term));
+        } else if (filter.type === "value") {
+          keysToRender = allKeys.filter(k => {
+            const v = existingValues[k];
+            return v !== undefined && String(v).toLowerCase().includes(term);
+          });
+        }
+
+        if (keysToRender.length < allKeys.length) {
+          filterBanner = `
+            <div style="display:flex;justify-content:space-between;align-items:center;background:var(--surface);padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);margin-bottom:12px;font-size:12px;">
+              <span>🔍 Filtered by ${filter.type}: <strong style="color:var(--accent);">${escapeAttr(filter.term)}</strong> (${keysToRender.length} of ${allKeys.length} keys shown)</span>
+              <button class="btn btn-secondary btn-sm" style="padding:2px 8px;font-size:11px;" type="button" onclick="showAllKeys()">Show All (${allKeys.length})</button>
+            </div>
+          `;
+        }
+      }
+
+      if (filterBanner) {
+        const bannerEl = document.createElement("div");
+        bannerEl.innerHTML = filterBanner;
+        container.appendChild(bannerEl);
+      }
+
+      if (keysToRender.length === 0) {
+        const noMatchMsg = document.createElement("div");
+        noMatchMsg.innerHTML = `
+          <div style="font-size:12.5px;color:var(--warning);padding:12px;text-align:center;">
+            No keys in this secret match ${filter ? filter.type : "filter"} "${escapeAttr(filter ? filter.term : "")}".
+            <div style="margin-top:8px;">
+              <button class="btn btn-secondary btn-sm" type="button" onclick="showAllKeys()">Show All Keys (${allKeys.length})</button>
+            </div>
+          </div>
+        `;
+        container.appendChild(noMatchMsg);
+      } else {
+        keysToRender.forEach(k => addKeyRow(k, existingValues[k] !== undefined ? existingValues[k] : "", true));
+      }
+    }
+
+    function showAllKeys() {
+      activeSearchFilter = null;
+      renderInspectedKeys(null);
+    }
+
     async function inspectSecret() {
       const secretId = document.getElementById("selectedSecret").value.trim();
       if (!secretId) return;
@@ -1400,15 +1541,9 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
         if (!resp.ok) throw new Error(await resp.text());
         const data = await resp.json();
 
-        container.innerHTML = "";
+        currentInspectedData = data;
         activeKeys = data.existing_keys || [];
-        const existingValues = data.values || {};
-
-        if (activeKeys.length === 0) {
-          container.innerHTML = '<div style="font-size:13px;color:var(--warning);padding:8px;">Secret is empty or new. Click "+ Add Key" to define initial keys.</div>';
-        } else {
-          activeKeys.forEach(k => addKeyRow(k, existingValues[k] !== undefined ? existingValues[k] : "", true));
-        }
+        renderInspectedKeys(activeSearchFilter);
       } catch (err) {
         container.innerHTML = `<div style="color:var(--danger);font-size:13px;padding:8px;">Failed to inspect: ${err.message}</div>`;
       }

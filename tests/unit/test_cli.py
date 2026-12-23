@@ -131,6 +131,28 @@ def test_cli_list_command(mock_get_provider: MagicMock) -> None:
 
 
 @patch("sre_secret_manager.cli.commands.get_provider")
+def test_cli_list_contains_value_command(mock_get_provider: MagicMock) -> None:
+    mock_prov = MagicMock()
+    mock_prov.provider_type = CloudProvider.AWS
+    mock_prov.search_secrets_by_value.return_value = ["TLM/Automation/Credentials"]
+    mock_prov.get_metadata.return_value = SecretMetadata(
+        secret_id="TLM/Automation/Credentials",
+        provider=CloudProvider.AWS,
+        version_id="v2",
+        exists=True,
+    )
+    mock_get_provider.return_value = mock_prov
+
+    res = runner.invoke(
+        app, ["list", "--provider", "aws", "--region", "us-west-2", "--contains-value", "my_val", "--json"]
+    )
+
+    assert res.exit_code == 0
+    assert "TLM/Automation/Credentials" in res.stdout
+    mock_prov.search_secrets_by_value.assert_called_once_with(value="my_val", prefix=None, max_results=50)
+
+
+@patch("sre_secret_manager.cli.commands.get_provider")
 def test_cli_status_command(mock_get_provider: MagicMock) -> None:
     mock_prov = MagicMock()
     mock_prov.provider_type = CloudProvider.AWS

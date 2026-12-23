@@ -208,6 +208,28 @@ def test_aws_search_secrets_by_key() -> None:
     assert matches == ["secret-1"]
 
 
+def test_aws_search_secrets_by_value() -> None:
+    mock_boto = MagicMock()
+    mock_boto.list_secrets.return_value = {
+        "SecretList": [
+            {"Name": "secret-1", "SecretVersionsToStages": {"v1": ["AWSCURRENT"]}},
+            {"Name": "secret-2", "SecretVersionsToStages": {"v2": ["AWSCURRENT"]}},
+        ]
+    }
+
+    def _mock_get_secret_value(SecretId: str, **kwargs: object) -> dict[str, object]:
+        if SecretId == "secret-1":
+            return {"SecretString": json.dumps({"api_token": "abc", "host": "1.2.3.4"}), "VersionId": "v1"}
+        return {"SecretString": json.dumps({"db_pass": "xyz"}), "VersionId": "v2"}
+
+    mock_boto.get_secret_value.side_effect = _mock_get_secret_value
+
+    provider = AWSSecretsManagerProvider(client=mock_boto)
+    matches = provider.search_secrets_by_value("xyz")
+
+    assert matches == ["secret-2"]
+
+
 def test_aws_list_secret_versions_sorted_recent_to_old() -> None:
     mock_boto = MagicMock()
     mock_boto.list_secret_version_ids.return_value = {

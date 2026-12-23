@@ -55,9 +55,10 @@ Traditional manual secret management suffers from critical operational vulnerabi
 
 ### Phase 1: Automated & Safe Cloud Secret Updates (Implemented)
 - **Precision Cloud Writes:** Interactively or automatically update specific JSON keys in AWS Secrets Manager or Azure Key Vault without touching or risking other keys.
-- **Hierarchical Cloud Discovery:**
+- **Hierarchical Cloud Discovery & Deep Search:**
   - **AWS:** Standard and top global regions categorized by geography, plus custom region support.
   - **Azure:** Interactive, credential-authenticated discovery across Azure Resource Groups, discovering filtered Key Vaults and validating data-plane permissions prior to secret operations.
+  - **Key & Value Search:** Concurrently search across secret documents by specific JSON key names or values without exposing sensitive data.
 - **Dry-Run Preview:** Computes shallow JSON merge diffs showing updated keys versus preserved keys before committing changes to the cloud.
 - **Zero-Secret-Leakage Guarantee:** Masked interactive prompts, piped `--stdin` streams, and strict memory-only payload handling that never writes values to logs, traces, or audit records.
 - **Version-Aware Rollback:** Restores any prior historical version as a new forward-committed cloud version.
@@ -203,9 +204,13 @@ sre-secret ui
    - Select discovered **Azure Resource Group** (searchable).
    - Select discovered **Key Vault** (searchable, showing vault URI).
    - The portal validates your identity's data-plane permissions in real-time.
-4. **Discover Secrets:** Click **Discover Secrets** to list accessible cloud secrets.
+4. **Discover & Search Secrets:**
+   - Click **Discover Secrets** to list all accessible cloud secrets.
+   - Filter secret names using the **Filter by Secret Name** input.
+   - Find secrets containing a specific JSON key using **Find Secrets by Key Name**.
+   - Find secrets containing a specific JSON value using **Find Secrets by Value**.
 5. **Partial Key Update:**
-   - Select a secret from the list to populate its existing keys.
+   - Select a secret from the list to populate its keys. If a key or value search was performed, the portal automatically filters and displays only the matching key-value pairs for quick and targeted updates (with a **Show All** button available to view all keys).
    - Enter new values for keys you want to change (values are masked with an eye toggle).
    - Click **+ Add Key** to stage new keys.
    - Click **Preview / Dry-Run** to verify diffs, or **Apply Safe Cloud Update** to commit.
@@ -220,11 +225,20 @@ sre-secret ui
 
 #### 1. Discovering & Listing Secrets
 ```bash
-# AWS Secrets Manager
+# AWS Secrets Manager - List all secrets
 sre-secret list --provider aws --region us-west-2
 
-# Azure Key Vault
+# Azure Key Vault - List all secrets
 sre-secret list --provider azure --vault-url https://kv-wmio-preprod-01.vault.azure.net
+
+# Find secrets containing a specific JSON key name
+sre-secret list --provider aws --region us-west-2 --contains-key B2BADMIN_PASSWORD
+
+# Find secrets containing a specific JSON value
+sre-secret list --provider aws --region us-west-2 --contains-value "redis-prod.internal"
+
+# Combined search by both key name and value
+sre-secret list --provider azure --vault-url https://kv-wmio-preprod-01.vault.azure.net --contains-key DB_HOST --contains-value "postgres-cluster.internal"
 ```
 
 #### 2. Inspecting Secret Metadata
@@ -276,7 +290,7 @@ sre-secret rollback \
 | Command | Primary Options | Description |
 | :--- | :--- | :--- |
 | `ui` | `--host`, `--port`, `--no-browser` | Launch local Web UI Portal using active terminal credentials. |
-| `list` | `-p`, `-r`, `-u`, `--prefix`, `--json` | Discover and list secrets in cloud provider. |
+| `list` | `-p`, `-r`, `-u`, `--prefix`, `-k / --contains-key`, `--contains-value`, `-n`, `--json` | Discover and list secrets in cloud provider, optionally filtering by key name or value. |
 | `status` | `-p`, `-s`, `-r`, `-u`, `--json` | Inspect secret metadata, version history, and tags. |
 | `preview` | `-p`, `-s`, `-r`, `-u`, `--stdin`, `--env`, `--json` | Compute dry-run preview of updated vs preserved keys. |
 | `update` | `-p`, `-s`, `-r`, `-u`, `--stdin`, `--env`, `-m`, `--dry-run`, `--skip-restart`, `-y` | Interactively or automatically perform safe shallow merge update. |
@@ -324,4 +338,3 @@ mypy src/
 - [Operations & Runbook](docs/operations.md)
 - [Developer & Operator Onboarding](docs/onboarding.md)
 - [Disaster Recovery & Rollback](docs/disaster-recovery.md)
-- [AWS IAM Role Session Revocation Automation](scripts/iam_role_revocation/README.md)
