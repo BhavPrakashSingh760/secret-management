@@ -161,11 +161,12 @@ def api_list_secrets(
     region: str | None = Query(None, description="AWS region"),
     vault_url: str | None = Query(None, description="Azure Key Vault URL"),
     prefix: str | None = Query(None, description="Filter prefix"),
+    max_results: int | None = Query(None, ge=1, description="Optional maximum number of secrets"),
 ) -> list[SecretMetadata]:
     """Discover available secrets using operator's active CLI login."""
     try:
         prov = get_provider(provider_type=provider, vault_url=vault_url, region_name=region)
-        return prov.list_secrets(prefix=prefix)
+        return prov.list_secrets(prefix=prefix, max_results=max_results)
     except SRESecretError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:

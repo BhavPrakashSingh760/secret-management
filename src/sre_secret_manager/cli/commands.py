@@ -203,7 +203,7 @@ def list_secrets_cli(
     prefix: str | None = None,
     contains_key: str | None = None,
     contains_value: str | None = None,
-    max_results: int = 100,
+    max_results: int | None = None,
     output_json: bool = False,
 ) -> None:
     """List secrets in cloud provider, optionally filtering by key name or value."""

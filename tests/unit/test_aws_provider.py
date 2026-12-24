@@ -281,3 +281,53 @@ def test_aws_list_secret_versions_sorted_recent_to_old() -> None:
     assert versions[0].is_current is True
     assert versions[1].version_id == "v-old"
     assert versions[1].is_current is False
+
+
+def test_aws_list_secrets_paginates_beyond_100() -> None:
+    mock_boto = MagicMock()
+    page1 = {
+        "SecretList": [
+            {"Name": f"secret-{i}", "SecretVersionsToStages": {"v1": ["AWSCURRENT"]}} for i in range(100)
+        ],
+        "NextToken": "token-page-2",
+    }
+    page2 = {
+        "SecretList": [
+            {"Name": f"secret-{i}", "SecretVersionsToStages": {"v1": ["AWSCURRENT"]}} for i in range(100, 135)
+        ],
+    }
+    mock_boto.list_secrets.side_effect = [page1, page2]
+
+    provider = AWSSecretsManagerProvider(client=mock_boto)
+    secrets = provider.list_secrets()
+
+    assert len(secrets) == 135
+    assert secrets[0].secret_id == "secret-0"
+    assert secrets[-1].secret_id == "secret-134"
+    assert mock_boto.list_secrets.call_count == 2
+    assert mock_boto.list_secrets.call_args_list[0].kwargs == {"MaxResults": 100}
+    assert mock_boto.list_secrets.call_args_list[1].kwargs == {"MaxResults": 100, "NextToken": "token-page-2"}
+
+
+def test_aws_list_secrets_respects_max_results_across_pages() -> None:
+    mock_boto = MagicMock()
+    page1 = {
+        "SecretList": [
+            {"Name": f"secret-{i}", "SecretVersionsToStages": {"v1": ["AWSCURRENT"]}} for i in range(100)
+        ],
+        "NextToken": "token-page-2",
+    }
+    page2 = {
+        "SecretList": [
+            {"Name": f"secret-{i}", "SecretVersionsToStages": {"v1": ["AWSCURRENT"]}} for i in range(100, 120)
+        ],
+        "NextToken": "token-page-3",
+    }
+    mock_boto.list_secrets.side_effect = [page1, page2]
+
+    provider = AWSSecretsManagerProvider(client=mock_boto)
+    secrets = provider.list_secrets(max_results=120)
+
+    assert len(secrets) == 120
+    assert mock_boto.list_secrets.call_count == 2
+    assert mock_boto.list_secrets.call_args_list[1].kwargs == {"MaxResults": 20, "NextToken": "token-page-2"}

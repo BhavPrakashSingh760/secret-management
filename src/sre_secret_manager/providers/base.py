@@ -18,7 +18,7 @@ class BaseSecretProvider(ABC):
         """Return the cloud provider type (AWS or Azure)."""
 
     @abstractmethod
-    def list_secrets(self, prefix: str | None = None, max_results: int = 100) -> list[SecretMetadata]:
+    def list_secrets(self, prefix: str | None = None, max_results: int | None = None) -> list[SecretMetadata]:
         """List secrets available in the cloud provider account/vault."""
 
     @abstractmethod
@@ -72,7 +72,7 @@ class BaseSecretProvider(ABC):
         self,
         key_name: str,
         prefix: str | None = None,
-        max_results: int = 100,
+        max_results: int | None = None,
         max_workers: int = 15,
     ) -> list[str]:
         """Find all secret IDs that contain any of the specified JSON key names concurrently.
@@ -107,7 +107,7 @@ class BaseSecretProvider(ABC):
         self,
         value: str,
         prefix: str | None = None,
-        max_results: int = 100,
+        max_results: int | None = None,
         max_workers: int = 15,
     ) -> list[str]:
         """Find all secret IDs that contain the specified JSON value concurrently."""

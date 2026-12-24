@@ -299,3 +299,29 @@ def test_azure_list_secret_versions_sorted_recent_to_old() -> None:
     assert versions[0].is_current is True
     assert versions[1].version_id == "az-v1-old"
     assert versions[1].is_current is False
+
+
+def test_azure_list_secrets_fetches_beyond_100() -> None:
+    items = []
+    for i in range(135):
+        item = MagicMock()
+        item.name = f"secret-{i}"
+        item.version = f"v{i}"
+        item.updated_on = datetime(2026, 12, 1, tzinfo=UTC)
+        item.created_on = datetime(2026, 12, 1, tzinfo=UTC)
+        item.tags = {}
+        item.content_type = "application/json"
+        items.append(item)
+
+    mock_client = MagicMock()
+    mock_client.list_properties_of_secrets.return_value = items
+
+    provider = AzureKeyVaultProvider(
+        vault_url="https://test-kv.vault.azure.net",
+        client=mock_client,
+    )
+    secrets = provider.list_secrets()
+
+    assert len(secrets) == 135
+    assert secrets[0].secret_id == "secret-0"
+    assert secrets[-1].secret_id == "secret-134"

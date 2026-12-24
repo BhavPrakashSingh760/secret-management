@@ -59,7 +59,9 @@ class AzureKeyVaultProvider(BaseSecretProvider):
             return True
         return False
 
-    def list_secrets(self, prefix: str | None = None, max_results: int = 100) -> list[SecretMetadata]:
+    def list_secrets(self, prefix: str | None = None, max_results: int | None = None) -> list[SecretMetadata]:
+        if max_results is not None and max_results <= 0:
+            return []
         try:
             results: list[SecretMetadata] = []
             count = 0
@@ -83,7 +85,7 @@ class AzureKeyVaultProvider(BaseSecretProvider):
                     )
                 )
                 count += 1
-                if count >= max_results:
+                if max_results is not None and count >= max_results:
                     break
             return results
         except ClientAuthenticationError as e:

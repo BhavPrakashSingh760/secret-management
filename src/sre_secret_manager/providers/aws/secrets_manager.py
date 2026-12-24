@@ -40,41 +40,56 @@ class AWSSecretsManagerProvider(BaseSecretProvider):
     def provider_type(self) -> CloudProvider:
         return CloudProvider.AWS
 
-    def list_secrets(self, prefix: str | None = None, max_results: int = 100) -> list[SecretMetadata]:
+    def list_secrets(self, prefix: str | None = None, max_results: int | None = None) -> list[SecretMetadata]:
+        if max_results is not None and max_results <= 0:
+            return []
         try:
             filters = []
             if prefix:
                 filters.append({"Key": "name", "Values": [prefix]})
 
-            kwargs: dict[str, Any] = {"MaxResults": min(max_results, 100)}
-            if filters:
-                kwargs["Filters"] = filters
-
-            resp = self._client.list_secrets(**kwargs)
             results: list[SecretMetadata] = []
-            for item in resp.get("SecretList", []):
-                name = item.get("Name", "")
-                tags_dict = {t["Key"]: t["Value"] for t in item.get("Tags", []) if "Key" in t}
-                last_changed = item.get("LastChangedDate") or item.get("CreatedDate")
-                if last_changed and isinstance(last_changed, datetime) and last_changed.tzinfo is None:
-                    last_changed = last_changed.replace(tzinfo=UTC)
+            next_token: str | None = None
 
-                current_vid = None
-                for vid, stages in item.get("SecretVersionsToStages", {}).items():
-                    if "AWSCURRENT" in stages:
-                        current_vid = vid
-                        break
+            while True:
+                page_size = 100 if max_results is None else min(max_results - len(results), 100)
+                kwargs: dict[str, Any] = {"MaxResults": page_size}
+                if filters:
+                    kwargs["Filters"] = filters
+                if next_token:
+                    kwargs["NextToken"] = next_token
 
-                results.append(
-                    SecretMetadata(
-                        secret_id=name,
-                        provider=CloudProvider.AWS,
-                        exists=True,
-                        version_id=current_vid,
-                        created_date=last_changed,
-                        tags=tags_dict,
+                resp = self._client.list_secrets(**kwargs)
+                for item in resp.get("SecretList", []):
+                    name = item.get("Name", "")
+                    tags_dict = {t["Key"]: t["Value"] for t in item.get("Tags", []) if "Key" in t}
+                    last_changed = item.get("LastChangedDate") or item.get("CreatedDate")
+                    if last_changed and isinstance(last_changed, datetime) and last_changed.tzinfo is None:
+                        last_changed = last_changed.replace(tzinfo=UTC)
+
+                    current_vid = None
+                    for vid, stages in item.get("SecretVersionsToStages", {}).items():
+                        if "AWSCURRENT" in stages:
+                            current_vid = vid
+                            break
+
+                    results.append(
+                        SecretMetadata(
+                            secret_id=name,
+                            provider=CloudProvider.AWS,
+                            exists=True,
+                            version_id=current_vid,
+                            created_date=last_changed,
+                            tags=tags_dict,
+                        )
                     )
-                )
+                    if max_results is not None and len(results) >= max_results:
+                        return results
+
+                next_token = resp.get("NextToken")
+                if not next_token:
+                    break
+
             return results
         except ClientError as e:
             code = e.response.get("Error", {}).get("Code", "")
