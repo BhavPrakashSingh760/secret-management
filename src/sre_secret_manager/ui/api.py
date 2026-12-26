@@ -14,7 +14,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
-from sre_secret_manager.core.exceptions import SRESecretError
+from sre_secret_manager.core.exceptions import NonObjectSecretError, SRESecretError
 from sre_secret_manager.core.models import (
     AzureKeyVaultInfo,
     AzureResourceGroup,
@@ -68,6 +68,7 @@ class KeyInspectionResponse(BaseModel):
     created_date: str | None = None
     existing_keys: list[str] = Field(default_factory=list)
     values: dict[str, Any] = Field(default_factory=dict)
+    raw_document: Any | None = None  # set for non key-value secrets (e.g. JSON list); read-only
 
 
 class ValidateVaultRequest(BaseModel):
@@ -92,6 +93,17 @@ class UpdateSecretRequest(BaseModel):
     workload_type: str = "deployment"
 
 
+class BulkRefreshRequest(BaseModel):
+    provider: str
+    vault_url: str | None = None
+    region: str | None = None
+    prefix: str | None = None
+    environment: str = "nonprod"
+    dry_run: bool = False
+    delay_seconds: float = Field(10.0, ge=0, le=60)
+    max_secrets: int | None = Field(None, ge=1)
+
+
 class BulkAddKeyRequest(BaseModel):
     provider: str
     key: str
@@ -101,7 +113,7 @@ class BulkAddKeyRequest(BaseModel):
     prefix: str | None = None
     environment: str = "nonprod"
     dry_run: bool = False
-    delay_seconds: float = Field(1.0, ge=0, le=60)
+    delay_seconds: float = Field(10.0, ge=0, le=60)
     max_secrets: int | None = Field(None, ge=1)
 
 
@@ -247,6 +259,13 @@ def api_inspect_secret_keys(
             existing_keys=sorted(payload.keys()),
             values=raw_dict,
         )
+    except NonObjectSecretError as e:
+        return KeyInspectionResponse(
+            secret_id=secret_id,
+            provider=CloudProvider(provider.lower()),
+            exists=True,
+            raw_document=e.document,
+        )
     except SRESecretError as e:
         # Check if it was just not found (new secret)
         if "not found" in str(e).lower():
@@ -370,6 +389,26 @@ def api_bulk_add_key(req: BulkAddKeyRequest) -> BulkAddResult:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Bulk add failed: {e}") from e
+
+
+@app.post("/api/secrets/bulk-refresh", response_model=BulkAddResult)
+def api_bulk_refresh(req: BulkRefreshRequest) -> BulkAddResult:
+    """Write a new version (same content) of every secret in the selected AWS region / Azure Key Vault."""
+    try:
+        prov = get_provider(provider_type=req.provider, vault_url=req.vault_url, region_name=req.region)
+        return SecretWorkflowEngine().execute_bulk_refresh(
+            provider=prov,
+            prefix=req.prefix,
+            environment=req.environment,
+            dry_run=req.dry_run,
+            actor="web-ui-operator",
+            delay_seconds=req.delay_seconds,
+            max_secrets=req.max_secrets,
+        )
+    except SRESecretError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Bulk refresh failed: {e}") from e
 
 
 @app.post("/api/secret/rollback", response_model=OperationResult)
@@ -948,6 +987,7 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
           <div class="tab active" id="tabUpdate" onclick="switchTab('update')">✏️ Partial Key Update</div>
           <div class="tab" id="tabRollback" onclick="switchTab('rollback')">⏪ Version Rollback</div>
           <div class="tab" id="tabBulk" onclick="switchTab('bulk')">+ Add Key to All</div>
+          <div class="tab" id="tabRefresh" onclick="switchTab('refresh')">🔄 New Version for All</div>
         </div>
 
         <!-- Update Form View -->
@@ -1005,7 +1045,7 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
         <!-- Bulk Add Key View -->
         <div id="viewBulk" style="display:none;">
           <div style="font-size: 12.5px; color: var(--muted); margin-bottom: 14px;">
-            Adds the key/value below to <strong>every secret</strong> in the selected AWS region / Azure Key Vault. Secrets that already contain the key are skipped (never overwritten).
+            Adds the key/value below sequentially to <strong>every secret</strong> in the selected AWS region / Azure Key Vault. Secret list is randomly shuffled and processed one at a time. Secrets that already contain the key are skipped (never overwritten).
           </div>
           <label for="bulkKey">Key Name</label>
           <input type="text" id="bulkKey" placeholder="e.g. NEW_FEATURE_FLAG" />
@@ -1013,9 +1053,26 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
           <input type="password" id="bulkValue" placeholder="Value to add" autocomplete="new-password" />
           <label for="bulkPrefix">Secret Name Prefix (optional)</label>
           <input type="text" id="bulkPrefix" placeholder="Leave empty for all secrets" />
-          <div style="display: flex; gap: 10px;">
+          <label for="bulkDelay">Delay Between Updates (seconds)</label>
+          <input type="number" id="bulkDelay" value="10.0" min="0" step="0.5" placeholder="10.0" />
+          <div style="display: flex; gap: 10px; margin-top: 14px;">
             <button class="btn btn-secondary" onclick="submitBulkAdd(true)">👁️ Preview / Dry-Run</button>
             <button class="btn" onclick="submitBulkAdd(false)">🚀 Add Key to All Secrets</button>
+          </div>
+        </div>
+
+        <!-- Bulk Refresh View -->
+        <div id="viewRefresh" style="display:none;">
+          <div style="font-size: 12.5px; color: var(--muted); margin-bottom: 14px;">
+            Creates a new version of <strong>every secret</strong> in the selected AWS region / Azure Key Vault with the <strong>same content</strong> (works for JSON objects, lists and plain text). Secrets are processed one at a time in random order.
+          </div>
+          <label for="refreshPrefix">Secret Name Prefix (optional)</label>
+          <input type="text" id="refreshPrefix" placeholder="Leave empty for all secrets" />
+          <label for="refreshDelay">Delay Between Updates (seconds)</label>
+          <input type="number" id="refreshDelay" value="10.0" min="0" step="0.5" placeholder="10.0" />
+          <div style="display: flex; gap: 10px; margin-top: 14px;">
+            <button class="btn btn-secondary" onclick="submitBulkRefresh(true)">👁️ Preview / Dry-Run</button>
+            <button class="btn" onclick="submitBulkRefresh(false)">🚀 Create New Version for All Secrets</button>
           </div>
         </div>
 
@@ -1276,6 +1333,8 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
       document.getElementById("tabUpdate").className = "tab " + (tab === "update" ? "active" : "");
       document.getElementById("tabRollback").className = "tab " + (tab === "rollback" ? "active" : "");
       document.getElementById("tabBulk").className = "tab " + (tab === "bulk" ? "active" : "");
+      document.getElementById("tabRefresh").className = "tab " + (tab === "refresh" ? "active" : "");
+      document.getElementById("viewRefresh").style.display = tab === "refresh" ? "block" : "none";
       document.getElementById("viewUpdate").style.display = tab === "update" ? "block" : "none";
       document.getElementById("viewRollback").style.display = tab === "rollback" ? "block" : "none";
       document.getElementById("viewBulk").style.display = tab === "bulk" ? "block" : "none";
@@ -1601,6 +1660,14 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
 
         currentInspectedData = data;
         activeKeys = data.existing_keys || [];
+        if (data.raw_document !== null && data.raw_document !== undefined) {
+          container.innerHTML = `
+            <div style="font-size:12.5px;color:var(--warning);padding:8px;">
+              This secret is a JSON ${Array.isArray(data.raw_document) ? "list" : "value"}, not a key-value object, so keys cannot be edited here (read-only).
+            </div>
+            <pre style="white-space:pre-wrap;word-break:break-all;font-size:12px;padding:8px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);max-height:300px;overflow:auto;">${escapeAttr(JSON.stringify(data.raw_document, null, 2))}</pre>`;
+          return;
+        }
         renderInspectedKeys(activeSearchFilter);
       } catch (err) {
         container.innerHTML = `<div style="color:var(--danger);font-size:13px;padding:8px;">Failed to inspect: ${err.message}</div>`;
@@ -1773,8 +1840,8 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
         prefix: document.getElementById("bulkPrefix").value.trim() || null,
         environment: "prod",
         dry_run: dryRun,
-        delay_seconds: parseFloat(document.getElementById("bulkDelay").value) || 0,
-        max_secrets: parseInt(document.getElementById("bulkMax").value) || null
+        delay_seconds: document.getElementById("bulkDelay") ? (parseFloat(document.getElementById("bulkDelay").value) || 10.0) : 10.0,
+        max_secrets: document.getElementById("bulkMax") ? (parseInt(document.getElementById("bulkMax").value) || null) : null
       };
 
       const resultArea = document.getElementById("resultArea");
@@ -1794,6 +1861,52 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
         if (!resp.ok) throw new Error(res.detail || resp.statusText);
         resultPill.className = "status-pill " + (res.failed ? "FAILED" : "COMPLETED");
         resultPill.innerText = `${res.added} ${dryRun ? "would add" : "added"} / ${res.skipped} skipped / ${res.deferred} deferred / ${res.failed} failed`;
+        resultJson.innerText = JSON.stringify(res, null, 2);
+      } catch (err) {
+        resultPill.className = "status-pill FAILED";
+        resultPill.innerText = "ERROR";
+        resultJson.innerText = err.message;
+      }
+    }
+
+    async function submitBulkRefresh(dryRun) {
+      if (activeProvider === "azure" && !document.getElementById("azureVault").value) {
+        alert("Please select and validate an Azure Key Vault first.");
+        return;
+      }
+
+      const scope = activeProvider === "azure" ? document.getElementById("azureVault").value : getAwsRegion();
+      if (!dryRun && !confirm(
+        `CONFIRMATION REQUIRED:\n\nCreate a new version (same content) of ALL secrets in:\n${activeProvider.toUpperCase()} (${scope})?`
+      )) return;
+
+      const body = {
+        provider: activeProvider,
+        region: getAwsRegion(),
+        vault_url: document.getElementById("azureVault").value,
+        prefix: document.getElementById("refreshPrefix").value.trim() || null,
+        environment: "prod",
+        dry_run: dryRun,
+        delay_seconds: parseFloat(document.getElementById("refreshDelay").value) || 0
+      };
+
+      const resultArea = document.getElementById("resultArea");
+      const resultJson = document.getElementById("resultJson");
+      const resultPill = document.getElementById("resultPill");
+
+      resultArea.style.display = "block";
+      resultJson.innerText = dryRun ? "Scanning secrets for dry-run preview..." : "Creating new versions for all secrets...";
+
+      try {
+        const resp = await fetch("/api/secrets/bulk-refresh", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        const res = await resp.json();
+        if (!resp.ok) throw new Error(res.detail || resp.statusText);
+        resultPill.className = "status-pill " + (res.failed ? "FAILED" : "COMPLETED");
+        resultPill.innerText = `${res.added} ${dryRun ? "would refresh" : "refreshed"} / ${res.deferred} deferred / ${res.failed} failed`;
         resultJson.innerText = JSON.stringify(res, null, 2);
       } catch (err) {
         resultPill.className = "status-pill FAILED";

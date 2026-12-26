@@ -61,6 +61,14 @@ class BaseSecretProvider(ABC):
         """Write a new version of the JSON document in the cloud store."""
 
     @abstractmethod
+    def refresh_secret_version(self, secret_id: str) -> SecretMetadata:
+        """Write a new version whose content is byte-identical to the current one.
+
+        Works for any secret content (JSON object, JSON list, plain text) because the raw
+        stored value is copied without being parsed.
+        """
+
+    @abstractmethod
     def rollback_secret_to_version(
         self,
         secret_id: str,

@@ -331,3 +331,14 @@ def test_aws_list_secrets_respects_max_results_across_pages() -> None:
     assert len(secrets) == 120
     assert mock_boto.list_secrets.call_count == 2
     assert mock_boto.list_secrets.call_args_list[1].kwargs == {"MaxResults": 20, "NextToken": "token-page-2"}
+
+
+def test_aws_refresh_secret_version_copies_raw_content_unchanged() -> None:
+    mock_boto = MagicMock()
+    mock_boto.get_secret_value.return_value = {"SecretString": "[]"}
+    mock_boto.put_secret_value.return_value = {"VersionId": "v-new", "VersionStages": ["AWSCURRENT"]}
+
+    meta = AWSSecretsManagerProvider(client=mock_boto).refresh_secret_version("cust/Cert")
+
+    mock_boto.put_secret_value.assert_called_once_with(SecretId="cust/Cert", SecretString="[]")
+    assert meta.version_id == "v-new"

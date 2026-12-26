@@ -261,7 +261,7 @@ def bulk_add_key_cli(
     dry_run: bool = False,
     output_json: bool = False,
     yes: bool = False,
-    delay_seconds: float = 1.0,
+    delay_seconds: float = 10.0,
     max_secrets: int | None = None,
 ) -> None:
     """Add one key/value (value prompted, hidden) to all secrets in the selected AWS region / Azure Key Vault."""
@@ -283,6 +283,47 @@ def bulk_add_key_cli(
             provider=provider,
             key=key,
             value=value,
+            prefix=prefix,
+            environment=environment,
+            dry_run=dry_run,
+            delay_seconds=delay_seconds,
+            max_secrets=max_secrets,
+        )
+        render_bulk_add_result(result, output_json=output_json)
+        if result.failed:
+            raise typer.Exit(code=1)
+    except SRESecretError as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(code=1) from e
+
+
+def bulk_refresh_cli(
+    provider_name: str,
+    vault_url: str | None = None,
+    region: str | None = None,
+    prefix: str | None = None,
+    environment: str = "nonprod",
+    dry_run: bool = False,
+    output_json: bool = False,
+    yes: bool = False,
+    delay_seconds: float = 10.0,
+    max_secrets: int | None = None,
+) -> None:
+    """Write a new version (same content) of all secrets in the selected AWS region / Azure Key Vault."""
+    if not dry_run and not yes:
+        scope = vault_url if provider_name.lower() == "azure" else (region or "default region")
+        confirmed = typer.confirm(
+            f"Create a new version (same content) of ALL secrets in {provider_name} ({scope})?",
+            default=False,
+        )
+        if not confirmed:
+            typer.echo("Aborted by user.")
+            raise typer.Exit(code=1)
+
+    try:
+        provider = get_provider(provider_type=provider_name, vault_url=vault_url, region_name=region)
+        result = SecretWorkflowEngine().execute_bulk_refresh(
+            provider=provider,
             prefix=prefix,
             environment=environment,
             dry_run=dry_run,

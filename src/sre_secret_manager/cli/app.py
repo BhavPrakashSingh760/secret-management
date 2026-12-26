@@ -8,6 +8,7 @@ import typer
 
 from sre_secret_manager.cli.commands import (
     bulk_add_key_cli,
+    bulk_refresh_cli,
     list_secrets_cli,
     preview_secret_cli,
     rollback_secret_cli,
@@ -180,13 +181,41 @@ def bulk_add_key_cmd(
     dry_run: bool = typer.Option(False, "--dry-run", help="Report which secrets would change without writing"),
     output_json: bool = typer.Option(False, "--json", help="Output result as JSON"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
-    delay: float = typer.Option(1.0, "--delay", min=0, help="Seconds to wait between secret writes"),
+    delay: float = typer.Option(10.0, "--delay", min=0, help="Seconds to wait between secret writes"),
     max_secrets: int | None = typer.Option(None, "--max-secrets", min=1, help="Write at most N secrets per run"),
 ) -> None:
     """Add one key/value to ALL secrets in the selected AWS region or Azure Key Vault (existing keys are skipped)."""
     bulk_add_key_cli(
         provider_name=provider,
         key=key,
+        vault_url=vault_url,
+        region=region,
+        prefix=prefix,
+        environment=env,
+        dry_run=dry_run,
+        output_json=output_json,
+        yes=yes,
+        delay_seconds=delay,
+        max_secrets=max_secrets,
+    )
+
+
+@app.command("bulk-refresh")
+def bulk_refresh_cmd(
+    provider: str = typer.Option(..., "--provider", "-p", help="Cloud provider ('aws' or 'azure')"),
+    vault_url: str | None = typer.Option(None, "--vault-url", help="Azure Key Vault URL (required for Azure)"),
+    region: str | None = typer.Option(None, "--region", help="AWS Region (default: us-east-1)"),
+    prefix: str | None = typer.Option(None, "--prefix", help="Only target secrets matching this prefix or name"),
+    env: str = typer.Option("nonprod", "--env", "-e", help="Target environment ('nonprod' or 'prod')"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Report which secrets would be refreshed without writing"),
+    output_json: bool = typer.Option(False, "--json", help="Output result as JSON"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation prompt"),
+    delay: float = typer.Option(10.0, "--delay", min=0, help="Seconds to wait between secret writes"),
+    max_secrets: int | None = typer.Option(None, "--max-secrets", min=1, help="Write at most N secrets per run"),
+) -> None:
+    """Create a new version (same content) of ALL secrets in the selected AWS region or Azure Key Vault."""
+    bulk_refresh_cli(
+        provider_name=provider,
         vault_url=vault_url,
         region=region,
         prefix=prefix,

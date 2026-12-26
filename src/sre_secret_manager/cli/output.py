@@ -97,16 +97,20 @@ def render_bulk_add_result(result: BulkAddResult, output_json: bool = False) -> 
         print(result.model_dump_json(indent=2))
         return
 
-    table = Table(title=f"Bulk Add Key '{result.key}' ({result.provider.value.upper()})", show_header=True)
+    is_refresh = result.key == "*REFRESH*"
+    title = "Bulk Refresh Versions" if is_refresh else f"Bulk Add Key '{result.key}'"
+    table = Table(title=f"{title} ({result.provider.value.upper()})", show_header=True)
     table.add_column("Secret", style="cyan", overflow="fold")
     table.add_column("Status", style="white")
     table.add_column("Message", style="dim")
     for i in result.items:
-        color = {"failed": "red", "skipped_exists": "yellow"}.get(i.status, "green")
+        color = {"failed": "red", "skipped_exists": "yellow", "skipped_unsupported": "yellow"}.get(i.status, "green")
         table.add_row(i.secret_id, f"[{color}]{i.status}[/{color}]", i.message)
 
     console.print(table)
-    label = "would add" if result.dry_run else "added"
+    label = ("would refresh" if result.dry_run else "refreshed") if is_refresh else (
+        "would add" if result.dry_run else "added"
+    )
     console.print(
         f"[dim]Total: {result.total} | {label}: {result.added} | "
         f"skipped: {result.skipped} | deferred: {result.deferred} | failed: {result.failed} | "

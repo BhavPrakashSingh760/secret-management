@@ -283,6 +283,31 @@ class AWSSecretsManagerProvider(BaseSecretProvider):
                 raise ProviderAuthorizationError(f"Access denied updating AWS secret '{secret_id}'") from e
             raise ProviderWriteError(f"Failed to update AWS secret '{secret_id}'") from e
 
+    def refresh_secret_version(self, secret_id: str) -> SecretMetadata:
+        try:
+            current = self._client.get_secret_value(SecretId=secret_id)
+            if "SecretString" in current:
+                content = {"SecretString": current["SecretString"]}
+            else:
+                content = {"SecretBinary": current["SecretBinary"]}
+
+            resp = self._client.put_secret_value(SecretId=secret_id, **content)
+            return SecretMetadata(
+                secret_id=secret_id,
+                provider=CloudProvider.AWS,
+                exists=True,
+                version_id=resp.get("VersionId"),
+                created_date=datetime.now(UTC),
+                staging_labels=resp.get("VersionStages", []),
+            )
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code", "")
+            if code == "ResourceNotFoundException":
+                raise SecretNotFoundError(f"AWS secret '{secret_id}' was not found") from e
+            if code in ("AccessDeniedException", "UnauthorizedException"):
+                raise ProviderAuthorizationError(f"Access denied refreshing AWS secret '{secret_id}'") from e
+            raise ProviderWriteError(f"Failed to refresh AWS secret '{secret_id}'") from e
+
     def rollback_secret_to_version(
         self,
         secret_id: str,

@@ -35,6 +35,14 @@ class MalformedSecretJSONError(SRESecretError):
     """Raised when the existing or input secret document is not valid JSON."""
 
 
+class NonObjectSecretError(MalformedSecretJSONError):
+    """Raised when a secret is valid JSON but not a key-value object (e.g. a list)."""
+
+    def __init__(self, message: str, document: object) -> None:
+        super().__init__(message)
+        self.document = document
+
+
 class InvalidKeyError(SRESecretError):
     """Raised when key names violate policy or format constraints."""
 

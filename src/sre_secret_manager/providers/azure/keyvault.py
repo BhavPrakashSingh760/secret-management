@@ -290,6 +290,37 @@ class AzureKeyVaultProvider(BaseSecretProvider):
                 raise ProviderAuthorizationError(f"Access denied updating Azure Key Vault secret '{secret_id}'") from e
             raise ProviderWriteError(f"Failed to update Azure Key Vault secret '{secret_id}'") from e
 
+    def refresh_secret_version(self, secret_id: str) -> SecretMetadata:
+        norm_name = self._normalize_name(secret_id)
+        try:
+            current = self._client.get_secret(norm_name)
+            props = current.properties
+            secret = self._client.set_secret(
+                name=norm_name,
+                value=current.value or "",
+                content_type=props.content_type,
+                tags=props.tags,
+                enabled=props.enabled,
+                not_before=props.not_before,
+                expires_on=props.expires_on,
+            )
+            return SecretMetadata(
+                secret_id=secret_id,
+                provider=CloudProvider.AZURE,
+                exists=True,
+                version_id=secret.properties.version,
+                created_date=datetime.now(UTC),
+                content_type=props.content_type,
+            )
+        except ResourceNotFoundError as e:
+            raise SecretNotFoundError(f"Azure Key Vault secret '{secret_id}' was not found") from e
+        except ClientAuthenticationError as e:
+            raise ProviderAuthenticationError("Azure Key Vault authentication failed") from e
+        except HttpResponseError as e:
+            if self._is_auth_error(e):
+                raise ProviderAuthorizationError(f"Access denied refreshing Azure Key Vault secret '{secret_id}'") from e
+            raise ProviderWriteError(f"Failed to refresh Azure Key Vault secret '{secret_id}'") from e
+
     def rollback_secret_to_version(
         self,
         secret_id: str,

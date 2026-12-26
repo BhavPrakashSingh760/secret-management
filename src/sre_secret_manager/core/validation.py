@@ -9,6 +9,7 @@ from typing import Any
 from sre_secret_manager.core.exceptions import (
     InvalidKeyError,
     MalformedSecretJSONError,
+    NonObjectSecretError,
     SecretSizeExceededError,
 )
 from sre_secret_manager.core.models import PolicyConfig
@@ -50,8 +51,9 @@ def parse_and_validate_json_document(
             raise MalformedSecretJSONError(f"Secret content is not valid JSON: {e}") from e
 
         if not isinstance(parsed, dict):
-            raise MalformedSecretJSONError(
-                f"Secret document must be a JSON object (key-value dictionary), got {type(parsed).__name__}"
+            raise NonObjectSecretError(
+                f"Secret document must be a JSON object (key-value dictionary), got {type(parsed).__name__}",
+                parsed,
             )
         return parsed
 

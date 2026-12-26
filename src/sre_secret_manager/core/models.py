@@ -149,7 +149,7 @@ class BulkAddItemResult(BaseModel):
     """Outcome of adding a key to one secret during a bulk operation."""
 
     secret_id: str
-    status: str  # "added", "would_add", "skipped_exists", "deferred", "failed"
+    status: str  # "added", "would_add", "skipped_exists", "skipped_unsupported", "refreshed", "would_refresh", "deferred", "failed"
     message: str = ""
 
 

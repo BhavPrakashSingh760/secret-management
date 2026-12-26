@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
+from sre_secret_manager.core.exceptions import NonObjectSecretError
 from sre_secret_manager.core.models import CloudProvider, SecretMetadata
 from sre_secret_manager.security.redaction import SafeSecretPayload
 from sre_secret_manager.ui.api import app
@@ -75,6 +76,22 @@ def test_ui_inspect_secret_endpoint(mock_get_provider: MagicMock) -> None:
     assert data["secret_id"] == "test/secret"
     assert data["existing_keys"] == ["AUTH_TOKEN", "PORT"]
     assert data["values"]["AUTH_TOKEN"] == "secret_abc"
+
+
+@patch("sre_secret_manager.ui.api.get_provider")
+def test_ui_inspect_list_secret_returns_read_only_document(mock_get_provider: MagicMock) -> None:
+    mock_prov = MagicMock()
+    mock_prov.provider_type = CloudProvider.AWS
+    mock_prov.get_secret.side_effect = NonObjectSecretError("must be a JSON object, got list", ["a", "b"])
+    mock_get_provider.return_value = mock_prov
+
+    resp = client.get("/api/secret/inspect?provider=aws&secret_id=test/list&region=us-west-2")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["exists"] is True
+    assert data["existing_keys"] == []
+    assert data["raw_document"] == ["a", "b"]
+
 
 
 @patch("sre_secret_manager.ui.api.get_provider")
