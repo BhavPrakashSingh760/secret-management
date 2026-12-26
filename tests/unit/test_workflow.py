@@ -153,3 +153,56 @@ def test_workflow_rollback_success() -> None:
     assert result.state == OperationState.COMPLETED
     assert result.new_version_id == "ver-rolled-back"
     mock_provider.rollback_secret_to_version.assert_called_once_with("api-keys", "ver-target-history")
+
+
+def test_bulk_add_key_adds_skips_and_reports_failures() -> None:
+    mock_provider = MagicMock()
+    mock_provider.provider_type = CloudProvider.AWS
+    mock_provider.list_secrets.return_value = [
+        SecretMetadata(secret_id=s, provider=CloudProvider.AWS) for s in ("a", "b", "c")
+    ]
+
+    def _get(secret_id: str):  # type: ignore[no-untyped-def]
+        if secret_id == "c":
+            raise ValueError("not json")
+        data = {"NEW": "x"} if secret_id == "b" else {"user": "app"}
+        return SafeSecretPayload(data), SecretMetadata(secret_id=secret_id, provider=CloudProvider.AWS, version_id="v1")
+
+    mock_provider.get_secret.side_effect = _get
+    mock_provider.update_secret.return_value = SecretMetadata(
+        secret_id="a", provider=CloudProvider.AWS, version_id="v2", key_count=2
+    )
+
+    result = SecretWorkflowEngine().execute_bulk_add_key(provider=mock_provider, key="NEW", value="val")
+
+    assert {i.secret_id: i.status for i in result.items} == {"a": "added", "b": "skipped_exists", "c": "failed"}
+    assert (result.total, result.added, result.skipped, result.failed) == (3, 1, 1, 1)
+    mock_provider.update_secret.assert_called_once()
+
+
+def test_bulk_add_key_respects_max_secrets_delay_and_batch_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    sleeps: list[float] = []
+    monkeypatch.setattr("sre_secret_manager.core.workflow.time.sleep", sleeps.append)
+
+    mock_provider = MagicMock()
+    mock_provider.provider_type = CloudProvider.AWS
+    mock_provider.list_secrets.return_value = [
+        SecretMetadata(secret_id=s, provider=CloudProvider.AWS) for s in ("a", "b", "c")
+    ]
+    mock_provider.get_secret.side_effect = lambda sid: (
+        SafeSecretPayload({"user": "app"}),
+        SecretMetadata(secret_id=sid, provider=CloudProvider.AWS, version_id="v1"),
+    )
+    mock_provider.update_secret.return_value = SecretMetadata(
+        secret_id="a", provider=CloudProvider.AWS, version_id="v2", key_count=2
+    )
+
+    result = SecretWorkflowEngine().execute_bulk_add_key(
+        provider=mock_provider, key="NEW", value="val", delay_seconds=2.0, max_secrets=2
+    )
+
+    assert (result.added, result.deferred) == (2, 1)
+    assert [i.status for i in result.items] == ["added", "added", "deferred"]
+    assert sleeps == [2.0]
+    assert result.batch_id
+    assert mock_provider.update_secret.call_count == 2

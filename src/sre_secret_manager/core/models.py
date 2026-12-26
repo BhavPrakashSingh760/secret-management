@@ -145,6 +145,29 @@ class OperationResult(BaseModel):
     elapsed_seconds: float = 0.0
 
 
+class BulkAddItemResult(BaseModel):
+    """Outcome of adding a key to one secret during a bulk operation."""
+
+    secret_id: str
+    status: str  # "added", "would_add", "skipped_exists", "deferred", "failed"
+    message: str = ""
+
+
+class BulkAddResult(BaseModel):
+    """Aggregate result of adding one key/value to every secret in a region/vault."""
+
+    provider: CloudProvider
+    key: str
+    dry_run: bool = False
+    batch_id: str = ""
+    total: int = 0
+    added: int = 0
+    skipped: int = 0
+    deferred: int = 0
+    failed: int = 0
+    items: list[BulkAddItemResult] = Field(default_factory=list)
+
+
 class AzureResourceGroup(BaseModel):
     """Discovered Azure Resource Group."""
 

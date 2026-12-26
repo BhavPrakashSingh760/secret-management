@@ -18,6 +18,7 @@ from sre_secret_manager.core.exceptions import SRESecretError
 from sre_secret_manager.core.models import (
     AzureKeyVaultInfo,
     AzureResourceGroup,
+    BulkAddResult,
     CloudProvider,
     ClusterTargetMapping,
     OperationResult,
@@ -89,6 +90,19 @@ class UpdateSecretRequest(BaseModel):
     workload_namespace: str | None = None
     workload_name: str | None = None
     workload_type: str = "deployment"
+
+
+class BulkAddKeyRequest(BaseModel):
+    provider: str
+    key: str
+    value: str
+    vault_url: str | None = None
+    region: str | None = None
+    prefix: str | None = None
+    environment: str = "nonprod"
+    dry_run: bool = False
+    delay_seconds: float = Field(1.0, ge=0, le=60)
+    max_secrets: int | None = Field(None, ge=1)
 
 
 class RollbackRequest(BaseModel):
@@ -334,6 +348,28 @@ def api_update_secret(req: UpdateSecretRequest) -> OperationResult:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Update failed: {e}") from e
+
+
+@app.post("/api/secrets/bulk-add-key", response_model=BulkAddResult)
+def api_bulk_add_key(req: BulkAddKeyRequest) -> BulkAddResult:
+    """Add one key/value to every secret in the selected AWS region / Azure Key Vault (existing keys skipped)."""
+    try:
+        prov = get_provider(provider_type=req.provider, vault_url=req.vault_url, region_name=req.region)
+        return SecretWorkflowEngine().execute_bulk_add_key(
+            provider=prov,
+            key=req.key,
+            value=req.value,
+            prefix=req.prefix,
+            environment=req.environment,
+            dry_run=req.dry_run,
+            actor="web-ui-operator",
+            delay_seconds=req.delay_seconds,
+            max_secrets=req.max_secrets,
+        )
+    except SRESecretError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Bulk add failed: {e}") from e
 
 
 @app.post("/api/secret/rollback", response_model=OperationResult)
@@ -911,6 +947,7 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
         <div class="tabs">
           <div class="tab active" id="tabUpdate" onclick="switchTab('update')">✏️ Partial Key Update</div>
           <div class="tab" id="tabRollback" onclick="switchTab('rollback')">⏪ Version Rollback</div>
+          <div class="tab" id="tabBulk" onclick="switchTab('bulk')">+ Add Key to All</div>
         </div>
 
         <!-- Update Form View -->
@@ -963,6 +1000,23 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
           </div>
 
           <button class="btn btn-secondary" onclick="submitRollback()">⏪ Execute Version Rollback</button>
+        </div>
+
+        <!-- Bulk Add Key View -->
+        <div id="viewBulk" style="display:none;">
+          <div style="font-size: 12.5px; color: var(--muted); margin-bottom: 14px;">
+            Adds the key/value below to <strong>every secret</strong> in the selected AWS region / Azure Key Vault. Secrets that already contain the key are skipped (never overwritten).
+          </div>
+          <label for="bulkKey">Key Name</label>
+          <input type="text" id="bulkKey" placeholder="e.g. NEW_FEATURE_FLAG" />
+          <label for="bulkValue">Value</label>
+          <input type="password" id="bulkValue" placeholder="Value to add" autocomplete="new-password" />
+          <label for="bulkPrefix">Secret Name Prefix (optional)</label>
+          <input type="text" id="bulkPrefix" placeholder="Leave empty for all secrets" />
+          <div style="display: flex; gap: 10px;">
+            <button class="btn btn-secondary" onclick="submitBulkAdd(true)">👁️ Preview / Dry-Run</button>
+            <button class="btn" onclick="submitBulkAdd(false)">🚀 Add Key to All Secrets</button>
+          </div>
         </div>
 
         <!-- Results / Output Box -->
@@ -1221,8 +1275,10 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
     function switchTab(tab) {
       document.getElementById("tabUpdate").className = "tab " + (tab === "update" ? "active" : "");
       document.getElementById("tabRollback").className = "tab " + (tab === "rollback" ? "active" : "");
+      document.getElementById("tabBulk").className = "tab " + (tab === "bulk" ? "active" : "");
       document.getElementById("viewUpdate").style.display = tab === "update" ? "block" : "none";
       document.getElementById("viewRollback").style.display = tab === "rollback" ? "block" : "none";
+      document.getElementById("viewBulk").style.display = tab === "bulk" ? "block" : "none";
       if (tab === "rollback") {
         const secId = document.getElementById("selectedSecret").value.trim();
         if (secId) {
@@ -1682,6 +1738,62 @@ UI_HTML_DOCUMENT = """<!DOCTYPE html>
         
         resultPill.className = "status-pill " + (res.state || "COMPLETED");
         resultPill.innerText = res.state || "COMPLETED";
+        resultJson.innerText = JSON.stringify(res, null, 2);
+      } catch (err) {
+        resultPill.className = "status-pill FAILED";
+        resultPill.innerText = "ERROR";
+        resultJson.innerText = err.message;
+      }
+    }
+
+    async function submitBulkAdd(dryRun) {
+      if (activeProvider === "azure" && !document.getElementById("azureVault").value) {
+        alert("Please select and validate an Azure Key Vault first.");
+        return;
+      }
+
+      const key = document.getElementById("bulkKey").value.trim();
+      const value = document.getElementById("bulkValue").value;
+      if (!key || !value) {
+        alert("Both key name and value are required.");
+        return;
+      }
+
+      const scope = activeProvider === "azure" ? document.getElementById("azureVault").value : getAwsRegion();
+      if (!dryRun && !confirm(
+        `CONFIRMATION REQUIRED:\n\nAdd key "${key}" to ALL secrets in:\n${activeProvider.toUpperCase()} (${scope})?\n\nSecrets already containing this key are skipped.`
+      )) return;
+
+      const body = {
+        provider: activeProvider,
+        key: key,
+        value: value,
+        region: getAwsRegion(),
+        vault_url: document.getElementById("azureVault").value,
+        prefix: document.getElementById("bulkPrefix").value.trim() || null,
+        environment: "prod",
+        dry_run: dryRun,
+        delay_seconds: parseFloat(document.getElementById("bulkDelay").value) || 0,
+        max_secrets: parseInt(document.getElementById("bulkMax").value) || null
+      };
+
+      const resultArea = document.getElementById("resultArea");
+      const resultJson = document.getElementById("resultJson");
+      const resultPill = document.getElementById("resultPill");
+
+      resultArea.style.display = "block";
+      resultJson.innerText = dryRun ? "Scanning secrets for dry-run preview..." : "Adding key to all secrets...";
+
+      try {
+        const resp = await fetch("/api/secrets/bulk-add-key", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        const res = await resp.json();
+        if (!resp.ok) throw new Error(res.detail || resp.statusText);
+        resultPill.className = "status-pill " + (res.failed ? "FAILED" : "COMPLETED");
+        resultPill.innerText = `${res.added} ${dryRun ? "would add" : "added"} / ${res.skipped} skipped / ${res.deferred} deferred / ${res.failed} failed`;
         resultJson.innerText = JSON.stringify(res, null, 2);
       } catch (err) {
         resultPill.className = "status-pill FAILED";

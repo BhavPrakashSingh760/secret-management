@@ -12,6 +12,8 @@ from sre_secret_manager.core.exceptions import (
     SecretNotFoundError,
 )
 from sre_secret_manager.core.models import (
+    BulkAddItemResult,
+    BulkAddResult,
     ClusterTargetMapping,
     OperationResult,
     OperationState,
@@ -279,6 +281,68 @@ class SecretWorkflowEngine:
             environment=environment,
             dry_run=True,
         )
+
+    def execute_bulk_add_key(
+        self,
+        provider: BaseSecretProvider,
+        key: str,
+        value: Any,
+        prefix: str | None = None,
+        environment: str = "nonprod",
+        dry_run: bool = False,
+        actor: str = "operator",
+        delay_seconds: float = 0.0,
+        max_secrets: int | None = None,
+    ) -> BulkAddResult:
+        """Add one key/value to every secret in the provider scope (AWS region / Azure Key Vault).
+
+        Secrets that already contain the key are skipped (never overwritten); secrets that
+        fail (e.g. non-JSON payload) are reported and do not stop the run.
+
+        To avoid a suspicious burst of writes: all audit events share one batch id (in the actor),
+        writes are spaced by `delay_seconds`, and at most `max_secrets` secrets are written per run
+        (re-run to continue; already-updated secrets are skipped).
+        """
+        batch_id = uuid.uuid4().hex[:8]
+        batch_actor = f"{actor}/bulk-add-{batch_id}"
+        result = BulkAddResult(provider=provider.provider_type, key=key, dry_run=dry_run, batch_id=batch_id)
+        written = 0
+
+        for meta in provider.list_secrets(prefix=prefix):
+            sid = meta.secret_id
+            try:
+                payload, _ = provider.get_secret(sid)
+                if key in payload.keys():
+                    item = BulkAddItemResult(secret_id=sid, status="skipped_exists", message="Key already exists")
+                elif max_secrets is not None and written >= max_secrets:
+                    item = BulkAddItemResult(secret_id=sid, status="deferred", message="Batch limit reached")
+                else:
+                    if written and delay_seconds > 0 and not dry_run:
+                        time.sleep(delay_seconds)
+                    written += 1
+                    op = self.execute_update(
+                        provider=provider,
+                        secret_id=sid,
+                        updates={key: value},
+                        environment=environment,
+                        dry_run=dry_run,
+                        actor=batch_actor,
+                    )
+                    item = BulkAddItemResult(
+                        secret_id=sid,
+                        status="would_add" if dry_run else "added",
+                        message=f"version {op.new_version_id}" if op.new_version_id else "",
+                    )
+            except Exception as e:
+                item = BulkAddItemResult(secret_id=sid, status="failed", message=str(e))
+            result.items.append(item)
+
+        result.total = len(result.items)
+        result.added = sum(1 for i in result.items if i.status in ("added", "would_add"))
+        result.skipped = sum(1 for i in result.items if i.status == "skipped_exists")
+        result.failed = sum(1 for i in result.items if i.status == "failed")
+        result.deferred = sum(1 for i in result.items if i.status == "deferred")
+        return result
 
     def execute_status(
         self,

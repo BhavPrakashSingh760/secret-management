@@ -7,7 +7,7 @@ import json
 from rich.console import Console
 from rich.table import Table
 
-from sre_secret_manager.core.models import OperationResult, SecretMetadata
+from sre_secret_manager.core.models import BulkAddResult, OperationResult, SecretMetadata
 
 console = Console(stderr=False)
 
@@ -89,6 +89,29 @@ def render_secret_metadata(metadata: SecretMetadata, output_json: bool = False) 
     table.add_row("Total Key Count", str(metadata.key_count))
 
     console.print(table)
+
+
+def render_bulk_add_result(result: BulkAddResult, output_json: bool = False) -> None:
+    """Print bulk add-key result (names and statuses only, never values)."""
+    if output_json:
+        print(result.model_dump_json(indent=2))
+        return
+
+    table = Table(title=f"Bulk Add Key '{result.key}' ({result.provider.value.upper()})", show_header=True)
+    table.add_column("Secret", style="cyan", overflow="fold")
+    table.add_column("Status", style="white")
+    table.add_column("Message", style="dim")
+    for i in result.items:
+        color = {"failed": "red", "skipped_exists": "yellow"}.get(i.status, "green")
+        table.add_row(i.secret_id, f"[{color}]{i.status}[/{color}]", i.message)
+
+    console.print(table)
+    label = "would add" if result.dry_run else "added"
+    console.print(
+        f"[dim]Total: {result.total} | {label}: {result.added} | "
+        f"skipped: {result.skipped} | deferred: {result.deferred} | failed: {result.failed} | "
+        f"batch: {result.batch_id}[/dim]"
+    )
 
 
 def render_secrets_list(secrets: list[SecretMetadata], output_json: bool = False) -> None:

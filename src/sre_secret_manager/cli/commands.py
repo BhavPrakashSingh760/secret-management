@@ -10,6 +10,7 @@ import typer
 import yaml
 
 from sre_secret_manager.cli.output import (
+    render_bulk_add_result,
     render_operation_result,
     render_secret_metadata,
     render_secrets_list,
@@ -227,9 +228,7 @@ def list_secrets_cli(
             else:
                 secrets = []
         elif contains_key:
-            matching_ids = provider.search_secrets_by_key(
-                key_name=contains_key, prefix=prefix, max_results=max_results
-            )
+            matching_ids = provider.search_secrets_by_key(key_name=contains_key, prefix=prefix, max_results=max_results)
             if matching_ids:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=min(10, len(matching_ids))) as executor:
                     secrets = list(executor.map(provider.get_metadata, matching_ids))
@@ -247,6 +246,52 @@ def list_secrets_cli(
         else:
             secrets = provider.list_secrets(prefix=prefix, max_results=max_results)
         render_secrets_list(secrets, output_json=output_json)
+    except SRESecretError as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(code=1) from e
+
+
+def bulk_add_key_cli(
+    provider_name: str,
+    key: str,
+    vault_url: str | None = None,
+    region: str | None = None,
+    prefix: str | None = None,
+    environment: str = "nonprod",
+    dry_run: bool = False,
+    output_json: bool = False,
+    yes: bool = False,
+    delay_seconds: float = 1.0,
+    max_secrets: int | None = None,
+) -> None:
+    """Add one key/value (value prompted, hidden) to all secrets in the selected AWS region / Azure Key Vault."""
+    value = typer.prompt(f"Value for '{key}' (hidden)", hide_input=True)
+
+    if not dry_run and not yes:
+        scope = vault_url if provider_name.lower() == "azure" else (region or "default region")
+        confirmed = typer.confirm(
+            f"Add key '{key}' to ALL secrets in {provider_name} ({scope})?",
+            default=False,
+        )
+        if not confirmed:
+            typer.echo("Aborted by user.")
+            raise typer.Exit(code=1)
+
+    try:
+        provider = get_provider(provider_type=provider_name, vault_url=vault_url, region_name=region)
+        result = SecretWorkflowEngine().execute_bulk_add_key(
+            provider=provider,
+            key=key,
+            value=value,
+            prefix=prefix,
+            environment=environment,
+            dry_run=dry_run,
+            delay_seconds=delay_seconds,
+            max_secrets=max_secrets,
+        )
+        render_bulk_add_result(result, output_json=output_json)
+        if result.failed:
+            raise typer.Exit(code=1)
     except SRESecretError as e:
         typer.echo(f"Error: {e}", err=True)
         raise typer.Exit(code=1) from e
